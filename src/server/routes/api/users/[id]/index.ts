@@ -91,7 +91,10 @@ export default typedPlugin(
         if (!canInteract(req.user.role, user.role)) throw new ApiError(3019);
 
         const { username, password, avatar, role, quota } = req.body;
-        if (username && isReservedUsername(username, config.files.route, config.urls.route))
+        if (
+          username &&
+          isReservedUsername(username, config.files.route, config.urls.route, config.fileRequests.route)
+        )
           throw new ApiError(1070);
         if (role && !canInteract(req.user.role, role)) throw new ApiError(3007);
 

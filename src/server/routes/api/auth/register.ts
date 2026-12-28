@@ -48,7 +48,8 @@ export default typedPlugin(
         const session = await getSession(req, res);
 
         const { username, password, code } = req.body;
-        if (isReservedUsername(username, config.files.route, config.urls.route)) throw new ApiError(1071);
+        if (isReservedUsername(username, config.files.route, config.urls.route, config.fileRequests.route))
+          throw new ApiError(1071);
 
         if (code && !config.invites.enabled) throw new ApiError(1036);
         if (!code && !config.features.userRegistration) throw new ApiError(1037);

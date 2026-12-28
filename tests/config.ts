@@ -55,3 +55,16 @@ test('public configuration excludes secrets and preserves public settings', () =
 
   assert.deepEqual(input, before);
 });
+
+// Fork: usernames are served at the root, so the file-request route is a reserved
+// username - but it must stay out of RESERVED_ROUTES, or the route's own check
+// refuses the value the database hands back and the server does not start.
+test('the file request route is a reserved username and still a valid route', async () => {
+  const { isReservedUsername, RESERVED_ROUTES } = await import('@/lib/reservedRoutes');
+  const { route } = schema.shape.fileRequests.shape;
+  assert.equal(route.parse('/request'), '/request');
+  assert.ok(!(RESERVED_ROUTES as readonly string[]).includes('/request'));
+  assert.ok(isReservedUsername('Request', '/u', '/go', '/request'));
+  assert.ok(isReservedUsername('go', '/u', '/go', '/request'));
+  assert.ok(!isReservedUsername('popcorn', '/u', '/go', '/request'));
+});

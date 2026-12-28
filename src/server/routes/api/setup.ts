@@ -65,7 +65,8 @@ export default typedPlugin(
         await ensureSettingsRow();
 
         const { username, password } = req.body;
-        if (isReservedUsername(username, config.files.route, config.urls.route)) throw new ApiError(1070);
+        if (isReservedUsername(username, config.files.route, config.urls.route, config.fileRequests.route))
+          throw new ApiError(1070);
 
         const hashed = await hashPassword(password);
         const token = createToken();

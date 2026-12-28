@@ -77,7 +77,8 @@ export default typedPlugin(
       },
       async (req, res) => {
         const { username, password, avatar, role } = req.body;
-        if (isReservedUsername(username, config.files.route, config.urls.route)) throw new ApiError(1070);
+        if (isReservedUsername(username, config.files.route, config.urls.route, config.fileRequests.route))
+          throw new ApiError(1070);
 
         const [usernameTaken] = await db.select().from(users).where(eq(users.username, username)).limit(1);
         if (usernameTaken) throw new ApiError(1040);

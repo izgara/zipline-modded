@@ -96,7 +96,14 @@ export default typedPlugin(
       },
       async (req, res) => {
         if (req.body.username) {
-          if (isReservedUsername(req.body.username, config.files.route, config.urls.route))
+          if (
+            isReservedUsername(
+              req.body.username,
+              config.files.route,
+              config.urls.route,
+              config.fileRequests.route,
+            )
+          )
             throw new ApiError(1071);
 
           const [usernameTaken] = await db

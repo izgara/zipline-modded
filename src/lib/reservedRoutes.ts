@@ -8,7 +8,6 @@ export const RESERVED_ROUTES = [
   '/view',
   '/profile',
   '/download',
-  '/request',
   '/robots.txt',
   '/manifest.json',
   '/favicon.ico',
@@ -16,15 +15,17 @@ export const RESERVED_ROUTES = [
 
 // A username is served at the root as /<username>, so it must not collide with a
 // route the router matches first - otherwise that user's profile is unreachable.
-// The files and urls routes are configurable (default /u and /go), so they are
-// checked too rather than hard-coded.
-export function isReservedUsername(username: string, filesRoute?: string, urlsRoute?: string): boolean {
+// The files, urls and file-request routes are configurable (default /u, /go and
+// /request), so they are passed in rather than hard-coded. The file-request route
+// must NOT be in RESERVED_ROUTES: the config check refuses a file-request route that
+// is in that list, and the site would not start (it did not, 2026-12-28).
+export function isReservedUsername(username: string, ...routes: (string | undefined)[]): boolean {
   const strip = (route: string) => route.replace(/^\/+/, '').toLowerCase();
 
   const reserved = new Set<string>([
     ...RESERVED_ROUTES.map(strip),
     'folder',
-    ...[filesRoute, urlsRoute].filter((r): r is string => !!r).map(strip),
+    ...routes.filter((r): r is string => !!r).map(strip),
   ]);
   reserved.delete('');
 
