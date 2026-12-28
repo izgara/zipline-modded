@@ -68,3 +68,9 @@ test('the file request route is a reserved username and still a valid route', as
   assert.ok(isReservedUsername('go', '/u', '/go', '/request'));
   assert.ok(!isReservedUsername('popcorn', '/u', '/go', '/request'));
 });
+
+test('a page may be as large as the Clip Manager asks for', async () => {
+  const { paginationQs } = await import('@/lib/validation');
+  assert.equal(paginationQs.parse({ page: '1', perpage: '5000' }).perpage, 5000);
+  assert.throws(() => paginationQs.parse({ page: '1', perpage: '5001' }));
+});
