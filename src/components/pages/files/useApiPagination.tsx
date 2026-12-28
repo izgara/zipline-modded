@@ -1,4 +1,5 @@
 import type { Response } from '@/lib/api/response';
+import { parseAsInteger, useQueryState } from 'nuqs';
 import useSWR from 'swr';
 
 type ApiPaginationOptions = {
@@ -22,6 +23,7 @@ type ApiPaginationOptions = {
   order?: 'asc' | 'desc';
   id?: string;
   folderId?: string;
+  fileRequestId?: string;
   search?: {
     field?: string;
     query: string;
@@ -50,6 +52,7 @@ const fetcher = async <T,>(
     searchParams.append('searchQuery', options.search.query);
   }
   if (options.folderId) searchParams.append('folder', options.folderId);
+  if (options.fileRequestId) searchParams.append('fileRequest', options.fileRequestId);
 
   const res = await fetch(`${route}${searchParams.toString() ? `?${searchParams.toString()}` : ''}`);
 
@@ -63,13 +66,13 @@ const fetcher = async <T,>(
 };
 
 export function useApiPagination<T = Response['/api/user/files']>(
-  options: ApiPaginationOptions = {
+  options: ApiPaginationOptions | null = {
     page: 1,
   },
   swrConfig?: Parameters<typeof useSWR<T>>[2],
 ) {
   const { data, error, isLoading, mutate } = useSWR<T>(
-    { key: options.route ?? '/api/user/files', options },
+    options ? { key: options.route ?? '/api/user/files', options } : null,
     {
       fetcher: (k) => fetcher<T>(k),
       ...swrConfig,
@@ -82,4 +85,19 @@ export function useApiPagination<T = Response['/api/user/files']>(
     isLoading,
     mutate,
   };
+}
+
+export function useFilePagination(options: Omit<ApiPaginationOptions, 'page' | 'route'>) {
+  const [page, setPage] = useQueryState(options.favorite ? 'fpage' : 'page', parseAsInteger.withDefault(1));
+  const result = useApiPagination(
+    { ...options, page },
+    {
+      onSuccess: ({ pages }) => {
+        const lastPage = Math.max(1, pages ?? 1);
+        if (page > lastPage) setPage(lastPage);
+      },
+    },
+  );
+
+  return { ...result, page, setPage };
 }

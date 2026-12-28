@@ -1,5 +1,5 @@
 import { ApiError } from '@/lib/api/errors';
-import { datasource } from '@/lib/datasource';
+import { deleteStoredFile } from '@/lib/api/fileCleanup';
 import { getFilesWithUser, removeFiles, updateFiles } from '@/lib/db/models/file';
 import { getOwnedFolder } from '@/lib/db/models/folder';
 import { Role } from '@/lib/db/enums';
@@ -135,17 +135,15 @@ export default typedPlugin(
         if (invalids.length > 0)
           throw new ApiError(3013, `You don't have the permission to delete files[${invalids.join(', ')}]`);
 
+        let count = 0;
         if (delete_datasourceFiles) {
-          for (let i = 0; i !== toDeleteFiles.length; ++i) {
-            await datasource.delete(toDeleteFiles[i].name);
+          for (const file of toDeleteFiles) {
+            if (await deleteStoredFile(file)) count++;
           }
-
-          logger.info(`${req.user.username} deleted ${toDeleteFiles.length} files from datasource`, {
-            user: req.user.id,
-          });
+        } else {
+          count = await removeFiles(files);
         }
 
-        const count = await removeFiles(files);
         if (count === 0) throw new ApiError(1027);
 
         logger.info(`${req.user.username} deleted ${count} files`, {

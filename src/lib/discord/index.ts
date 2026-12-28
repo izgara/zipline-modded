@@ -1,4 +1,5 @@
 import { ApiError } from '@/lib/api/errors';
+import { MAX_INT32 } from '@/lib/primitive';
 import type { Url } from '@/lib/db/models/url';
 import type { User } from '@/lib/db/models/user';
 import { parseString, type ParseValue } from '@/lib/parser';
@@ -11,7 +12,10 @@ export type DiscordUrlPreviewMode = z.infer<typeof discordUrlPreviewModeSchema>;
 export const discordFilePreviewModeSchema = z.enum(['components', 'none']);
 export type DiscordFilePreviewMode = z.infer<typeof discordFilePreviewModeSchema>;
 
-const componentIdSchema = z.number().int().min(0).max(2_147_483_647).optional();
+export const discordFileRequestPreviewModeSchema = z.enum(['default', 'components', 'none']);
+export type DiscordFileRequestPreviewMode = z.infer<typeof discordFileRequestPreviewModeSchema>;
+
+const componentIdSchema = z.number().int().min(0).max(MAX_INT32).optional();
 
 export const discordButtonSchema = z
   .object({
@@ -151,6 +155,19 @@ export function defaultDiscordUrlComponentEmbed(): DiscordComponentEmbed {
     ...defaultDiscordComponentEmbed(),
     enabled: true,
     components: [{ type: 10, content: '## [Open shortened link]({link.returned})\n{url.destination}' }],
+  };
+}
+
+export function defaultDiscordFileRequestComponentEmbed(): DiscordComponentEmbed {
+  return {
+    ...defaultDiscordComponentEmbed(),
+    enabled: true,
+    components: [
+      {
+        type: 10,
+        content: '## [Upload files]({link.returned})\nSend files using this file request link.',
+      },
+    ],
   };
 }
 
@@ -412,6 +429,29 @@ export function validateDiscordUrlPreview(
   if (!preview) throw new ApiError(1000, 'The Components V2 layout is invalid or exceeds Discord limits.');
 }
 
+export function validateDiscordFileRequestPreview(
+  discordPreviewMode: DiscordFileRequestPreviewMode | undefined,
+  discordComponentEmbed: DiscordComponentEmbed | null | undefined,
+  user: User,
+) {
+  if (discordPreviewMode !== 'components') return;
+  if (!discordComponentEmbed?.enabled)
+    throw new ApiError(1000, 'A valid enabled Components V2 layout is required.');
+
+  const preview = serializeDiscordComponentEmbed(discordComponentEmbed, {
+    user,
+    link: { returned: 'https://zipline.example/request/link', raw: 'https://zipline.example/request/link' },
+    fileRequest: {
+      id: 'request',
+      name: 'File Request',
+      route: '/request',
+      vanity: 'link',
+    },
+  });
+
+  if (!preview) throw new ApiError(1000, 'The Components V2 layout is invalid or exceeds Discord limits.');
+}
+
 export function isDiscordCrawler(userAgent?: string) {
   return /(?:Discordbot|Discord-Embedded-App-SDK)/i.test(userAgent ?? '');
 }
@@ -421,12 +461,14 @@ export function createNoPreviewHtml() {
 }
 
 export function createComponentPreviewHtml(
-  shortUrl: string,
-  destination: string,
+  url: string,
+  title: string,
+  description: string,
   componentEmbed: string | null,
 ) {
-  const safeUrl = encode(shortUrl, { useNamedReferences: false });
-  const safeDestination = encode(destination, { useNamedReferences: false });
+  const safeUrl = encode(url, { useNamedReferences: false });
+  const safeTitle = encode(title, { useNamedReferences: false });
+  const safeDescription = encode(description, { useNamedReferences: false });
 
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><meta property="og:title" content="Shortened URL"><meta property="og:description" content="${safeDestination}"><meta property="og:url" content="${safeUrl}">${componentEmbed ? `<script id="discord:component-embed" type="application/json">${componentEmbed}</script>` : ''}</head><body></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><meta property="og:title" content="${safeTitle}"><meta property="og:description" content="${safeDescription}"><meta property="og:url" content="${safeUrl}">${componentEmbed ? `<script id="discord:component-embed" type="application/json">${componentEmbed}</script>` : ''}</head><body></body></html>`;
 }

@@ -20,7 +20,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { useShallow } from 'zustand/shallow';
 import TagFilterBar from '../tags/TagFilterBar';
-import { useApiPagination } from '../useApiPagination';
+import { useFilePagination } from '../useApiPagination';
 
 const DashboardFileModal = lazy(() => import('@/components/file/DashboardFile/DashboardFileModal'));
 
@@ -28,15 +28,13 @@ const PER_PAGE_OPTIONS = [9, 12, 15, 30, 45, 60];
 
 export default function Files({ id, folderId }: { id?: string; folderId?: string }) {
   const { t } = useTranslation('files');
-  const [page, setPage] = useQueryState('page', parseAsInteger.withDefault(1));
   const [perpage, setPerpage] = useQueryState('perpage', parseAsInteger.withDefault(15));
   // Fork: the tag bar, only on the user's own files page (not a folder or another user's).
   const withTagBar = !id && !folderId;
   const [tag, setTag] = useQueryState('tag');
   const activeTag = withTagBar ? tag : null;
 
-  const { data, isLoading } = useApiPagination({
-    page,
+  const { data, isLoading, page, setPage } = useFilePagination({
     perpage,
     id,
     folderId,

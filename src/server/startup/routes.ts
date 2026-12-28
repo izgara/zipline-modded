@@ -1,3 +1,4 @@
+import { sharesRootRoute } from '@/lib/config';
 import { db } from '@/lib/db';
 import { urls, users } from '@/lib/db/schema';
 import { log } from '@/lib/logger';
@@ -5,6 +6,7 @@ import { formatRootUrl } from '@/lib/url';
 import { eq, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import loadRoutes from '../routes';
+import { fileRequestsRoute } from '../routes/fileRequests.dy';
 import { filesRoute } from '../routes/files.dy';
 import { urlsRoute } from '../routes/urls.dy';
 
@@ -31,7 +33,7 @@ export async function registerRoutes(server: FastifyInstance, mode: string) {
     return res.redirect(`/${req.params.username}`, 301);
   });
 
-  if (config.files.route === '/' && config.urls.route === '/') {
+  if (sharesRootRoute()) {
     logger.debug('files & urls route = /, using catch-all route');
 
     server.get<{ Params: { id: string }; Querystring: { token?: string; download?: string } }>(
@@ -57,9 +59,11 @@ export async function registerRoutes(server: FastifyInstance, mode: string) {
   await Promise.all(routePlugins.map((route) => server.register(route)));
 
   if (mode === 'production') {
+    server.get(`${config.fileRequests.route}/:id`, fileRequestsRoute);
     server.serveIndex('/dashboard*');
     server.serveIndex('/auth*');
     server.serveIndex('/folder*');
+    server.serveIndex(`${config.fileRequests.route}*`);
   }
 
   // Public profiles live at the root: /<username>. Fastify matches static segments

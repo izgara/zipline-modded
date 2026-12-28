@@ -5,44 +5,39 @@ import {
   completePartialChunk,
   createPartial,
   deleteOrphanedPartialFiles,
-  deletePartial,
-  finalizePartial,
   getClaimedPartial,
   PARTIAL_TIMEOUT,
-  quotaReservations,
+  runPartialUpload,
 } from '@/lib/api/partial';
 import {
   checkQuota,
   getDomain,
   getExtension,
   getFilename,
+  getUploadContext,
   isExtensionDisabled,
   resolveUploadMimetype,
 } from '@/lib/api/upload';
 import { bytes } from '@/lib/bytes';
 import { config } from '@/lib/config';
 import { hashPassword } from '@/lib/crypto';
-import { db } from '@/lib/db';
-import { lockFiles, removeFile, type FileInsert } from '@/lib/db/models/file';
-import { getFolderMetadata } from '@/lib/db/models/folder';
-import { getUser } from '@/lib/db/models/user';
-import { files, incompleteFiles, users } from '@/lib/db/schema';
-import { sanitizeFilename } from '@/lib/fs';
+import { db, type DbClient } from '@/lib/db';
+import { lockFiles, type FileInsert } from '@/lib/db/models/file';
+import { tagFileRequestUploads, validateFileRequestUpload } from '@/lib/db/models/fileRequest';
+import { files, incompleteFiles } from '@/lib/db/schema';
+import { getFileStem, sanitizeFilename } from '@/lib/fs';
 import { log } from '@/lib/logger';
 import { parseHeaders, UploadHeaders } from '@/lib/uploader/parseHeaders';
 import { formatRootUrl } from '@/lib/url';
-import { createWorker } from '@/lib/worker';
-import type { DomainDbRequest, DomainDbResponse } from '@/offload/proxiedDb';
+import { onUpload } from '@/lib/webhooks';
 import { userMiddleware } from '@/server/middleware/user';
 import typedPlugin from '@/server/typedPlugin';
-import { eq, getColumns, sql } from 'drizzle-orm';
 import { rename } from 'fs/promises';
 import { join } from 'path';
 import { z } from 'zod';
 import { ApiUploadResponse } from '.';
 
 const logger = log('api').c('upload').c('partial');
-const { password: _password, userId: _userId, ...uploadFileColumns } = getColumns(files);
 
 export type ApiUploadPartialResponse = ApiUploadResponse & {
   partialSuccess?: boolean;
@@ -107,34 +102,44 @@ export default typedPlugin(
 
         if (total > bytes(config.files.maxFileSize)) throw new ApiError(5001);
 
-        let folder = null;
-        if (options.folder) {
-          folder = await getFolderMetadata(options.folder);
-          if (!folder) throw new ApiError(4001);
+        const { fileRequest, fileData, quotaUser, webhook } = await getUploadContext(options, req.user);
+        const { filename, contentType, lastchunk } = options.partial;
+        const extension = getExtension(filename, options.overrides?.extension);
+        if (isExtensionDisabled(extension)) throw new ApiError(1006);
+        const type =
+          lastchunk || (start === 0 && fileRequest)
+            ? await resolveUploadMimetype(contentType, extension)
+            : null;
 
-          const ownsFolder = req.user ? folder.userId === req.user.id : false;
-          if (!ownsFolder && !folder.allowUploads) throw new ApiError(req.user ? 3011 : 3002);
-        }
-
-        // use quota of folder owner for anonymous uploads
-        let quotaUser = req.user ? req.user : null;
-        if (!quotaUser && folder?.userId) quotaUser = await getUser(folder.userId);
+        const checkLimits = async (tx: DbClient) => {
+          if (options.fileRequest && type) {
+            await validateFileRequestUpload(
+              options.fileRequest,
+              [{ size: total, type: type.mimetype, filename }],
+              tx,
+            );
+          }
+          await checkQuota(quotaUser, total, 1, tx);
+        };
 
         if (start === 0) {
-          createPartial(req, options.folder, quotaUser?.id ?? null, total);
+          const reserve = () => createPartial(req, options.folder, quotaUser.id, total, fileRequest?.id);
 
-          if (quotaUser?.id) {
-            const reserved = quotaReservations(quotaUser.id);
-            const quotaCheck = await checkQuota(quotaUser, reserved.size, reserved.files);
-            if (quotaCheck !== true)
-              throw new ApiError(5002, typeof quotaCheck === 'string' ? quotaCheck : undefined);
+          if (fileRequest || quotaUser.quota) {
+            await db.transaction(async (tx) => {
+              await lockFiles(tx);
+              await checkLimits(tx);
+              reserve();
+            });
+          } else {
+            reserve();
           }
         }
 
         const { identifier, cache } = getClaimedPartial(req);
         options.partial.identifier = identifier;
 
-        const { files: multipartFiles } = await req.saveRequestFiles({ tmpdir: config.core.tempDirectory });
+        const { files: multipartFiles } = await req.saveRequestFiles({ tmpdir: cache.directory });
 
         // Reading the body can outlive the session or be interrupted by an abort.
         getClaimedPartial(req);
@@ -166,63 +171,38 @@ export default typedPlugin(
 
         cache.length += fileSize;
 
-        const tempFile = join(config.core.tempDirectory, `${cache.prefix}${start}_${end}`);
+        const tempFile = join(cache.directory, `${cache.prefix}${start}_${end}`);
         await rename(file.filepath, tempFile);
         if (req.tmpUploads) req.tmpUploads = req.tmpUploads.filter((path) => path !== file.filepath);
 
-        if (options.partial.lastchunk) {
-          const extension = getExtension(options.partial.filename, options.overrides?.extension);
-          if (isExtensionDisabled(extension)) throw new ApiError(1006);
-
+        if (lastchunk && type) {
           const format = options.format || config.files.defaultFormat;
-
-          // determine mimetype
-          const { assumed, mimetype } = await resolveUploadMimetype(options.partial.contentType, extension);
-
-          if (config.files.assumeMimetypes) response.assumedMimetypes![0] = assumed;
+          if (config.files.assumeMimetypes) response.assumedMimetypes![0] = type.assumed;
 
           const data: Omit<FileInsert, 'name'> = {
+            ...fileData,
             size: total,
-            type: mimetype,
-            userId: req.user ? req.user.id : options.folder ? folder?.userId : undefined,
+            type: type.mimetype,
           };
 
-          if (options.password) {
-            const password = await hashPassword(options.password);
-            data.password = password;
-          }
-          if (options.maxViews) data.maxViews = options.maxViews;
-          if (options.discordPreviewMode) data.discordPreviewMode = options.discordPreviewMode;
-          if (options.discordComponentEmbed) data.discordComponentEmbed = options.discordComponentEmbed;
-          if (folder) data.folderId = folder.id;
+          if (options.password) data.password = await hashPassword(options.password);
           if (options.addOriginalName) {
-            const sanitizedOG = sanitizeFilename(options.partial.filename);
+            const sanitizedOG = sanitizeFilename(filename);
             if (!sanitizedOG) throw new ApiError(1008);
 
             data.originalName = sanitizedOG;
           }
-          if (!req.user && folder) data.anonymous = true;
 
-          const fileUpload = await db.transaction(async (tx) => {
+          const { fileUpload, incompleteFile } = await db.transaction(async (tx) => {
             await lockFiles(tx);
 
-            if (quotaUser?.quota) {
-              await tx.select({ id: users.id }).from(users).where(eq(users.id, quotaUser.id)).for('update');
-
-              const quotaCheck = await checkQuota(quotaUser, total, 1, tx);
-              if (quotaCheck !== true)
-                throw new ApiError(5002, typeof quotaCheck === 'string' ? quotaCheck : undefined);
-            }
+            // Replace this partial's reservation with the file row under the same lock.
+            cache.reserved = false;
+            await checkLimits(tx);
 
             let fileName: string;
             try {
-              fileName = await getFilename(
-                format,
-                options.partial!.filename,
-                extension,
-                options.overrides?.filename,
-                tx,
-              );
+              fileName = await getFilename(format, filename, extension, options.overrides?.filename, tx);
             } catch (error) {
               throw new ApiError(1009, String(error));
             }
@@ -230,130 +210,57 @@ export default typedPlugin(
             const [created] = await tx
               .insert(files)
               .values({ ...data, name: `${fileName}${extension}` })
-              .returning(uploadFileColumns);
+              .returning({ id: files.id, name: files.name, type: files.type });
             if (!created) throw new ApiError(9005);
 
-            return created;
+            if (fileRequest) await tagFileRequestUploads(fileRequest, [created], tx);
+
+            const [incomplete] = await tx
+              .insert(incompleteFiles)
+              .values({
+                userId: fileData.userId,
+                chunksTotal: 0,
+                chunksComplete: 0,
+                status: 'PENDING',
+                metadata: { file: { id: created.id, filename: created.name, type: created.type } },
+              })
+              .returning({ id: incompleteFiles.id });
+            if (!incomplete) throw new ApiError(9005);
+
+            return { fileUpload: created, incompleteFile: incomplete };
           });
 
           const urlPath =
             options.extensionless && config.files.extensionlessUrls && extension
-              ? fileUpload.name.slice(0, -extension.length)
+              ? getFileStem(fileUpload.name)
               : fileUpload.name;
 
           const responseUrl = `${domain}${formatRootUrl(config.files.route, urlPath)}`;
 
-          const worker = createWorker('offload/partial.js', {
-            workerData: {
-              user: {
-                id: req.user ? req.user.id : options.folder ? folder?.userId : undefined,
-              },
-              file: {
-                id: fileUpload.id,
-                filename: fileUpload.name,
-                type: fileUpload.type,
-              },
-              options,
-              domain,
-              responseUrl,
-              config,
-            },
-          });
+          await runPartialUpload(req, {
+            file: fileUpload,
+            incompleteFileId: incompleteFile.id,
+            deletesAt: options.deletesAt && options.deletesAt !== 'never' ? options.deletesAt : null,
+            onComplete(file) {
+              logger.info(
+                `${fileRequest ? '[file request upload]' : req.user.username} uploaded ${file.name}`,
+                {
+                  size: bytes(file.size),
+                  partial: true,
+                },
+              );
 
-          finalizePartial(req);
-
-          worker.on('message', async (message: DomainDbRequest) => {
-            if (message.type !== 'db') return;
-
-            try {
-              let result: unknown = null;
-
-              switch (message.command) {
-                case 'incomplete.create':
-                  {
-                    const [created] = await db
-                      .insert(incompleteFiles)
-                      .values(message.payload)
-                      .returning({ id: incompleteFiles.id });
-                    if (!created) throw new Error('Incomplete file insert did not return a row');
-                    result = created;
-                  }
-                  break;
-                case 'incomplete.increment':
-                  {
-                    const [updated] = await db
-                      .update(incompleteFiles)
-                      .set({
-                        chunksComplete: sql`${incompleteFiles.chunksComplete} + 1`,
-                        status: message.payload.status,
-                      })
-                      .where(eq(incompleteFiles.id, message.payload.id))
-                      .returning({ id: incompleteFiles.id });
-                    result = updated ?? null;
-                  }
-                  break;
-                case 'incomplete.status':
-                  {
-                    const [updated] = await db
-                      .update(incompleteFiles)
-                      .set({ status: message.payload.status })
-                      .where(eq(incompleteFiles.id, message.payload.id))
-                      .returning({ id: incompleteFiles.id });
-                    result = updated ?? null;
-                  }
-                  break;
-                case 'file.finalizePartial': {
-                  const [updated] = await db
-                    .update(files)
-                    .set(message.payload.changes)
-                    .where(eq(files.id, message.payload.id))
-                    .returning(uploadFileColumns);
-                  result = updated ?? null;
-                  await deletePartial(identifier, false);
-                  break;
-                }
-                case 'file.delete': {
-                  const deleted = await removeFile(message.payload.id);
-                  result = deleted ? { id: deleted.id } : null;
-                  break;
-                }
-                case 'user.uploadContext':
-                  result = await getUser(message.payload.id);
-                  break;
-                default:
-                  throw new Error(`Unsupported partial worker database command: ${message.command}`);
+              if (webhook) {
+                onUpload(config, {
+                  ...webhook,
+                  file: { ...file, thumbnail: null, tags: [] },
+                  link: {
+                    raw: `${domain}${formatRootUrl('/raw', file.name)}`,
+                    returned: responseUrl,
+                  },
+                });
               }
-
-              worker.postMessage({
-                type: 'db-response',
-                id: message.id,
-                ok: true,
-                result,
-              } satisfies DomainDbResponse);
-            } catch (error) {
-              worker.postMessage({
-                type: 'db-response',
-                id: message.id,
-                ok: false,
-                error:
-                  error instanceof Error
-                    ? {
-                        name: error.name,
-                        message: error.message,
-                        ...(error.stack && { stack: error.stack }),
-                      }
-                    : { name: 'Error', message: String(error) },
-              } satisfies DomainDbResponse);
-            }
-          });
-
-          worker.once('exit', () => {
-            void deletePartial(identifier).catch((error) => {
-              logger.warn('failed to clean up partial upload after worker exit', {
-                identifier,
-                error,
-              });
-            });
+            },
           });
 
           response.files.push({

@@ -4,7 +4,9 @@ import { config } from '@/lib/config';
 import { datasource } from '@/lib/datasource';
 import { db } from '@/lib/db';
 import { Export, exportSchema } from '@/lib/db/models/export';
+import { isCompleteFile } from '@/lib/db/models/file';
 import { exports, files } from '@/lib/db/schema';
+import { isThumbnail } from '@/lib/fs';
 import { log } from '@/lib/logger';
 import { secondlyRatelimit } from '@/lib/ratelimits';
 import { userMiddleware } from '@/server/middleware/user';
@@ -143,10 +145,11 @@ export default typedPlugin(
         ...secondlyRatelimit(5),
       },
       async (req, res) => {
-        const rows = await db
+        const completed = await db
           .select({ name: files.name, size: files.size })
           .from(files)
-          .where(eq(files.userId, req.user.id));
+          .where(and(eq(files.userId, req.user.id), isCompleteFile(files, req.user.id)));
+        const rows = completed.filter((file) => !isThumbnail(file.name));
 
         if (!rows.length) throw new ApiError(1025);
 
@@ -226,10 +229,7 @@ export default typedPlugin(
               throw new Error('Export was aborted');
             }
 
-            if (!stream) {
-              logger.warn(`failed to get file ${file.name}`);
-              continue;
-            }
+            if (!stream) throw new ApiError(9004, `Failed to export ${file.name}`);
 
             streams.push(stream);
             stream.once('error', (error) => zip.destroy(error));

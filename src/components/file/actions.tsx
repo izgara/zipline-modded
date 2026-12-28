@@ -315,5 +315,6 @@ export async function addMultipleToFolder(files: File[], folderId: string | null
 
 export function mutateFiles() {
   mutate('/api/user/recent');
-  mutate((key) => (key as Record<any, any>)?.key === '/api/user/files'); // paged files
+  mutate((key) => (key as { key?: string })?.key === '/api/user/files');
+  mutate('/api/user/file-requests');
 }

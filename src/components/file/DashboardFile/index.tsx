@@ -100,7 +100,7 @@ export default function DashboardFile({
       <FileContextMenu file={file} reduce={reduce} user={id} onView={handleView}>
         <Card shadow='md' radius='md' p={0} pos='relative' onClick={handleView} className={styles.file}>
           <Box pos='relative'>
-            <DashboardFileType key={file.id} file={file} />
+            <DashboardFileType key={file.id} file={file} disablePreview={reduce && !!file.maxViews} />
 
             {isVideo && (
               <>

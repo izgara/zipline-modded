@@ -72,6 +72,7 @@ function FullscreenSizedMedia({
 
 export default function DashboardFileType({
   file,
+  disablePreview,
   show,
   token,
   code,
@@ -84,6 +85,7 @@ export default function DashboardFileType({
   onFullscreenBackdropClick,
 }: {
   file: FilePreview | File;
+  disablePreview?: boolean;
   show?: boolean;
   token?: string | null;
   code?: boolean;
@@ -106,7 +108,7 @@ export default function DashboardFileType({
   const renderIn = renderMode(extension);
   const type = code ? 'text' : file.type.split('/')[0];
 
-  const fileContent = useFileContents({ enabled: type === 'text', file, fileUrl });
+  const fileContent = useFileContents({ enabled: type === 'text' && !!show && !db?.password, file, fileUrl });
   const [zoomOpen, setZoomOpen] = useState(false);
 
   useEffect(() => {
@@ -121,7 +123,7 @@ export default function DashboardFileType({
     };
   }, [zoomOpen]);
 
-  if (disableMediaPreview && !show) {
+  if ((disableMediaPreview || disablePreview) && !show) {
     return <Placeholder text={t('preview.clickToView', { name: file.name })} Icon={fileIcon(file.type)} />;
   }
 

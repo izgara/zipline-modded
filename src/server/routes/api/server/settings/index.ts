@@ -3,14 +3,14 @@ import { bytes } from '@/lib/bytes';
 import { checkOutput, COMPRESS_TYPES } from '@/lib/compress';
 import { applySettings, prepareSettings } from '@/lib/config';
 import { DATABASE_TO_PROP, type readDatabaseSettings } from '@/lib/config/read/db';
-import { safeConfig } from '@/lib/config/safe';
 import {
   schema as configSchema,
   discordContent,
-  MAX_SAFE_TIMEOUT_MS,
+  fileRequestsRouteSchema,
   MIME_REGEX,
   trustedProxiesSchema,
 } from '@/lib/config/validate';
+import { MAX_INT32 } from '@/lib/primitive';
 import { db } from '@/lib/db';
 import { getSettings, updateSettings } from '@/lib/db/models/zipline';
 import { zipline } from '@/lib/db/schema';
@@ -31,10 +31,8 @@ import { z } from 'zod';
 type Settings = Awaited<ReturnType<typeof readDatabaseSettings>>;
 
 export type ApiServerSettingsResponse = { settings: Settings; tampered: string[] };
-export type ApiServerSettingsWebResponse = {
-  config: ReturnType<typeof safeConfig>;
-  codeMap: { ext: string; mime: string; name: string }[];
-};
+export type { ApiServerSettingsWebResponse } from './web';
+
 const jsonTransform = (value: unknown, ctx: z.RefinementCtx) => {
   if (typeof value !== 'string') return value;
   try {
@@ -57,8 +55,8 @@ const zIntervalMs = zStringTrimmed
     'Value must be greater than or equal to 0',
   )
   .refine(
-    (value) => value.length > 0 && ms(value as StringValue) <= MAX_SAFE_TIMEOUT_MS,
-    `Value must be less than or equal to ${MAX_SAFE_TIMEOUT_MS}ms`,
+    (value) => value.length > 0 && ms(value as StringValue) <= MAX_INT32,
+    `Value must be less than or equal to ${MAX_INT32}ms`,
   );
 
 const discordEmbed = z.preprocess(jsonTransform, discordContent.unwrap().unwrap().shape.embed);
@@ -199,7 +197,7 @@ export default typedPlugin(
             filesDefaultCompressionFormat: z
               .enum(COMPRESS_TYPES)
               .refine((v) => checkOutput(v), 'System does not support outputting this image format.'),
-            filesMaxFilesPerUpload: z.number().int().min(1).max(2147483647),
+            filesMaxFilesPerUpload: z.number().int().min(1).max(MAX_INT32),
             filesExtensionlessUrls: z.boolean(),
 
             urlsRoute: z
@@ -211,9 +209,12 @@ export default typedPlugin(
               ),
             urlsLength: z.number().int().min(1).max(64),
 
+            fileRequestsRoute: fileRequestsRouteSchema,
+
             featuresImageCompression: z.boolean(),
             featuresRobotsTxt: z.boolean(),
             featuresHealthcheck: z.boolean(),
+            featuresFileRequests: z.boolean(),
             featuresUserRegistration: z.boolean(),
             featuresOauthRegistration: z.boolean(),
             featuresDeleteOnMaxViews: z.boolean(),
@@ -348,8 +349,8 @@ export default typedPlugin(
               .nullable(),
 
             ratelimitEnabled: z.boolean(),
-            ratelimitMax: z.number().int().min(1).max(2147483647),
-            ratelimitWindow: z.number().int().min(0).max(2147483647).nullable(),
+            ratelimitMax: z.number().int().min(1).max(MAX_INT32),
+            ratelimitWindow: z.number().int().min(0).max(MAX_INT32).nullable(),
             ratelimitAdminBypass: z.boolean(),
             ratelimitAllowList: z
               .union([z.array(z.string()), z.string()])
@@ -357,6 +358,7 @@ export default typedPlugin(
 
             httpWebhookOnUpload: z.url().nullable(),
             httpWebhookOnShorten: z.url().nullable(),
+            httpWebhookOnFileRequest: z.url().nullable(),
 
             discordWebhookUrl: z.url().nullable(),
             discordUsername: z.string().nullable(),
@@ -373,6 +375,12 @@ export default typedPlugin(
             discordOnShortenAvatarUrl: z.url().nullable(),
             discordOnShortenContent: z.string().nullable(),
             discordOnShortenEmbed: discordEmbed,
+
+            discordOnFileRequestWebhookUrl: z.url().nullable(),
+            discordOnFileRequestUsername: z.string().nullable(),
+            discordOnFileRequestAvatarUrl: z.url().nullable(),
+            discordOnFileRequestContent: z.string().nullable(),
+            discordOnFileRequestEmbed: discordEmbed,
 
             pwaEnabled: z.boolean(),
             pwaTitle: z.string(),

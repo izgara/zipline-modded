@@ -8,6 +8,7 @@ export const RESERVED_ROUTES = [
   '/view',
   '/profile',
   '/download',
+  '/request',
   '/robots.txt',
   '/manifest.json',
   '/favicon.ico',

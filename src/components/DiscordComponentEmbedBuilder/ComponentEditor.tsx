@@ -1,3 +1,4 @@
+import { MAX_INT32 } from '@/lib/primitive';
 import type { DiscordButton, DiscordComponentEmbedChild, DiscordMedia } from '@/lib/discord';
 import {
   ActionIcon,
@@ -16,15 +17,19 @@ import {
 import { IconPlus, IconTrash } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 
+export type EmbedContext = 'file' | 'url' | 'fileRequest';
+
 const newButton = (): DiscordButton => ({ type: 2, url: '{link.returned}', label: 'Open' });
 
-export function newComponent(type: string, context: 'file' | 'url'): DiscordComponentEmbedChild {
+export function newComponent(type: string, context: EmbedContext): DiscordComponentEmbedChild {
   const title =
-    context === 'url'
-      ? '## [Open shortened link]({link.returned})\n{url.destination}'
-      : '## [{file.name}]({link.returned})';
-  const mediaUrl = context === 'url' ? 'https://example.com/image.png' : '{link.raw}';
-  const description = context === 'url' ? 'Custom image' : '{file.name}';
+    context === 'fileRequest'
+      ? '## [{fileRequest.name}]({link.returned})'
+      : context === 'url'
+        ? '## [Open shortened link]({link.returned})\n{url.destination}'
+        : '## [{file.name}]({link.returned})';
+  const mediaUrl = context === 'file' ? '{link.raw}' : 'https://example.com/image.png';
+  const description = context === 'file' ? '{file.name}' : 'Custom image';
 
   switch (Number(type)) {
     case 1:
@@ -58,7 +63,7 @@ export function IdInput({
       description={t('componentBuilder.fields.idDescription')}
       value={value ?? ''}
       min={0}
-      max={2_147_483_647}
+      max={MAX_INT32}
       allowDecimal={false}
       onChange={(next) => onChange(typeof next === 'number' ? next : undefined)}
     />
@@ -153,7 +158,7 @@ export default function ComponentEditor({
 }: {
   value: DiscordComponentEmbedChild;
   onChange: (value: DiscordComponentEmbedChild) => void;
-  context: 'file' | 'url';
+  context: EmbedContext;
 }) {
   const { t } = useTranslation('settings');
 
@@ -283,7 +288,7 @@ export default function ComponentEditor({
               ...value,
               items: [
                 ...value.items,
-                { url: context === 'url' ? 'https://example.com/image.png' : '{link.raw}' },
+                { url: context === 'file' ? '{link.raw}' : 'https://example.com/image.png' },
               ],
             })
           }
@@ -369,8 +374,8 @@ export default function ComponentEditor({
               type === '11'
                 ? {
                     type: 11,
-                    url: context === 'url' ? 'https://example.com/image.png' : '{link.raw}',
-                    description: context === 'url' ? 'Custom image' : '{file.name}',
+                    url: context === 'file' ? '{link.raw}' : 'https://example.com/image.png',
+                    description: context === 'file' ? '{file.name}' : 'Custom image',
                   }
                 : newButton(),
           })

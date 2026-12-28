@@ -110,7 +110,7 @@ export default typedPlugin(
         });
         if (!found) throw new ApiError(9002);
         // fork: tags are shared, so only whoever made one (or an admin) may change it
-        if (found.userId !== req.user.id && !isAdministrator(req.user.role)) throw new ApiError(3020);
+        if (found.userId !== req.user.id && !isAdministrator(req.user.role)) throw new ApiError(3021);
         const existingTag = ownTag(found, req.user.id);
 
         const changes = {

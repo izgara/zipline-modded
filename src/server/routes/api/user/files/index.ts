@@ -1,15 +1,23 @@
 import { ApiError } from '@/lib/api/errors';
+import { config } from '@/lib/config';
 import { db } from '@/lib/db';
-import { fileColumns, filePasswordExtra, fileRelations, fileSchema, formatFiles } from '@/lib/db/models/file';
+import {
+  fileColumns,
+  filePasswordExtra,
+  fileRelations,
+  fileSchema,
+  formatFiles,
+  isCompleteFile,
+} from '@/lib/db/models/file';
 import { getFolderWithOwner } from '@/lib/db/models/folder';
 import { getUserIdentity } from '@/lib/db/models/user';
-import { files, filesToTags, incompleteFiles, tags } from '@/lib/db/schema';
+import { files, filesToTags, tags } from '@/lib/db/schema';
 import { containsText } from '@/lib/db/utils';
 import { canInteract, canManage } from '@/lib/role';
 import { paginationQs } from '@/lib/validation';
 import { userMiddleware } from '@/server/middleware/user';
 import typedPlugin from '@/server/typedPlugin';
-import { and, eq, exists, inArray, like, ne, notExists, notInArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, like, notExists, or, sql } from 'drizzle-orm';
 import z from 'zod';
 
 const searchFieldSchema = z.enum(['name', 'originalName', 'type', 'tags', 'id']);
@@ -44,6 +52,7 @@ export default typedPlugin(
             searchQuery: z.string().optional(),
             id: z.string().optional(),
             folder: z.string().optional(),
+            fileRequest: z.string().optional(),
           }),
           response: {
             200: responseSchema,
@@ -58,8 +67,18 @@ export default typedPlugin(
         if (!user || (user.id !== req.user.id && !canInteract(req.user.role, user.role)))
           throw new ApiError(9002);
 
-        const { perpage, searchQuery, searchField, page, filter, favorite, sortBy, order, folder } =
-          req.query;
+        const {
+          perpage,
+          searchQuery,
+          searchField,
+          page,
+          filter,
+          favorite,
+          sortBy,
+          order,
+          folder,
+          fileRequest,
+        } = req.query;
 
         let folderId: string | undefined;
         if (folder) {
@@ -69,10 +88,18 @@ export default typedPlugin(
           folderId = targetFolder.id;
         }
 
-        const incompleteIds = db
-          .select({ id: sql<string>`${incompleteFiles.metadata}->'file'->>'id'` })
-          .from(incompleteFiles)
-          .where(and(eq(incompleteFiles.userId, user.id), ne(incompleteFiles.status, 'COMPLETE')));
+        let fileRequestId: string | undefined;
+        if (fileRequest) {
+          if (!config.features.fileRequests) throw new ApiError(3020);
+
+          const targetRequest = await db.query.fileRequests.findFirst({
+            columns: { id: true, userId: true },
+            where: { id: fileRequest },
+          });
+          if (!targetRequest || targetRequest.userId !== user.id) throw new ApiError(4012);
+
+          fileRequestId = targetRequest.id;
+        }
 
         // Fork: "untagged" in place of tag ids lists the files with no tag at all.
         const untagged = searchField === 'tags' && searchQuery?.trim() === UNTAGGED;
@@ -104,7 +131,8 @@ export default typedPlugin(
               : undefined,
             favorite && filter !== 'all' ? eq(file.favorite, true) : undefined,
             folderId ? eq(file.folderId, folderId) : undefined,
-            notInArray(file.id, incompleteIds),
+            fileRequestId ? eq(file.fileRequestId, fileRequestId) : undefined,
+            isCompleteFile(file, user.id),
             searchQuery && searchField !== 'tags' ? containsText(file[searchField], searchQuery) : undefined,
             untagged
               ? notExists(
@@ -114,57 +142,38 @@ export default typedPlugin(
                     .where(eq(filesToTags.fileId, file.id)),
                 )
               : undefined,
+            ...tagIds.map((id) =>
+              inArray(
+                file.id,
+                db.select({ id: filesToTags.fileId }).from(filesToTags).where(eq(filesToTags.tagId, id)),
+              ),
+            ),
           )!;
 
         const fileRows = await db.query.files.findMany({
           columns: fileColumns,
           extras: searchQuery ? undefined : filePasswordExtra,
-          where: {
-            RAW: fileFilter,
-            AND: tagIds.map((id) => ({ tags: { id } })),
-          },
-          orderBy: (file, { asc, desc }) => (order === 'asc' ? asc(file[sortBy]) : desc(file[sortBy])),
+          where: { RAW: fileFilter },
+          orderBy: { [sortBy]: order, id: order },
           offset: (page - 1) * perpage,
           limit: perpage,
           with: fileRelations,
         });
         const filePage = formatFiles(fileRows);
 
-        if (searchQuery && searchField === 'tags') {
-          // Fork: a tag filter is paged like the plain list, so it reports its total too.
-          const total = await db.$count(
-            files,
-            and(
-              fileFilter(files),
-              ...tagIds.map((id) =>
-                exists(
-                  db
-                    .select({ one: sql`1` })
-                    .from(filesToTags)
-                    .where(and(eq(filesToTags.fileId, files.id), eq(filesToTags.tagId, id))),
-                ),
-              ),
-            ),
-          );
-
-          return res.send({
-            page: filePage,
-            search: { field: searchField, query: untagged ? [UNTAGGED] : tagIds },
-            total,
-            pages: Math.ceil(total / perpage),
-          });
-        }
+        const total = await db.$count(files, fileFilter(files));
 
         if (searchQuery)
           return res.send({
             page: filePage,
+            total,
+            pages: Math.ceil(total / perpage),
             search: {
               field: searchField,
-              query: searchField === 'tags' ? tagIds : searchQuery,
+              // Fork: the untagged filter answers with its own name.
+              query: searchField === 'tags' ? (untagged ? [UNTAGGED] : tagIds) : searchQuery,
             },
           });
-
-        const total = await db.$count(files, fileFilter(files));
 
         return res.send({
           page: filePage,

@@ -7,6 +7,7 @@ import { db } from '@/lib/db';
 import {
   File,
   fileColumns,
+  fileNamesExist,
   fileRelations,
   fileSchema,
   getFile,
@@ -15,13 +16,14 @@ import {
   type FileUpdate,
 } from '@/lib/db/models/file';
 import { files, filesToTags, tags } from '@/lib/db/schema';
+import { isFsError } from '@/lib/fs';
 import { log } from '@/lib/logger';
 import { canInteract } from '@/lib/role';
 import { zValidatePath } from '@/lib/validation';
 import { userMiddleware } from '@/server/middleware/user';
 import typedPlugin from '@/server/typedPlugin';
 import z from 'zod';
-import { and, eq, inArray, ne } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 
 export type ApiUserFilesIdResponse = File;
 
@@ -72,7 +74,7 @@ export default typedPlugin(
             showOnProfile: z.boolean().optional(),
             profileCaption: z.string().max(280).nullish(),
             mentions: z.array(z.string().trim().min(1).max(32)).max(10).optional(),
-            maxViews: z.number().min(0).optional(),
+            maxViews: z.number().min(0).nullish(),
             password: z.string().nullish(),
             originalName: z.string().trim().min(1).optional().transform(zValidatePath),
             type: z.string().min(1).optional(),
@@ -114,9 +116,7 @@ export default typedPlugin(
         if (req.body.type !== undefined) data.type = enforceMimetypePolicy(req.body.type).mimetype;
         if (req.body.anonymous !== undefined) data.anonymous = req.body.anonymous;
 
-        if (req.body.maxViews !== undefined) {
-          data.maxViews = req.body.maxViews;
-        }
+        if (req.body.maxViews !== undefined) data.maxViews = req.body.maxViews || null;
 
         if (req.body.password !== undefined) {
           if (req.body.password === null || req.body.password === '') {
@@ -143,12 +143,7 @@ export default typedPlugin(
             currentName = current.name;
 
             if (req.body.name !== currentName) {
-              const [existing] = await tx
-                .select({ id: files.id })
-                .from(files)
-                .where(and(eq(files.name, req.body.name), ne(files.id, file.id)))
-                .limit(1);
-              if (existing) throw new ApiError(1014);
+              if (await fileNamesExist([req.body.name], tx, file.id)) throw new ApiError(1014);
 
               data.name = req.body.name;
             }
@@ -184,6 +179,7 @@ export default typedPlugin(
             try {
               await datasource.rename(currentName, data.name);
             } catch (error) {
+              if (isFsError(error, 'EEXIST')) throw new ApiError(1014);
               logger.error('Failed to rename file in datasource', { error });
               throw new ApiError(6002);
             }
@@ -216,25 +212,28 @@ export default typedPlugin(
         preHandler: [userMiddleware],
       },
       async (req, res) => {
-        const file = await getFile(req.params.id);
-        if (!file) throw new ApiError(4000);
+        const { deletedFile, owner } = await db.transaction(async (tx) => {
+          await lockFiles(tx);
 
-        if (req.user.id !== file.user?.id && !canInteract(req.user.role, file.user?.role ?? 'USER'))
-          throw new ApiError(4000);
+          const file = await getFile(req.params.id, tx);
+          if (!file) throw new ApiError(4000);
 
-        const deleted = await removeFile(file.id);
-        if (!deleted) throw new ApiError(4000);
-        const deletedFile = {
-          ...deleted,
-          thumbnail: file.thumbnail,
-          tags: file.tags,
-        };
+          if (req.user.id !== file.user?.id && !canInteract(req.user.role, file.user?.role ?? 'USER'))
+            throw new ApiError(4000);
 
-        await datasource.delete(deletedFile.name);
+          const deleted = await removeFile(file.id, tx);
+          if (!deleted) throw new ApiError(4000);
+          await datasource.delete(deleted.name);
+
+          return {
+            deletedFile: { ...deleted, thumbnail: file.thumbnail, tags: file.tags },
+            owner: file.user?.id,
+          };
+        });
 
         logger.info(`${req.user.username} deleted file ${deletedFile.name}`, {
           size: bytes(deletedFile.size),
-          owner: file.user?.id,
+          owner,
         });
 
         return res.send(deletedFile);

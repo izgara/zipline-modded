@@ -59,7 +59,7 @@ import { DashboardFilesModals, DashboardFilesModalsUpdate } from '..';
 import TableEditModal, { FIELD_NAME_KEYS } from '../TableEditModal';
 import { bulkCopyLinks, bulkDelete, bulkFavorite } from '../bulk';
 import TagPill from '../tags/TagPill';
-import { useApiPagination } from '../useApiPagination';
+import { useFilePagination } from '../useApiPagination';
 
 const DashboardFileModal = lazy(() => import('@/components/file/DashboardFile/DashboardFileModal'));
 
@@ -234,7 +234,6 @@ export default function FileTable({
     return buildFolderHierarchy(folders);
   }, [folders]);
 
-  const [page, setPage] = useQueryState('page', parseAsInteger.withDefault(1));
   const [perpage, setPerpage] = useQueryState('perpage', parseAsInteger.withDefault(20));
   const [sort, setSort] = useState<
     | 'id'
@@ -252,7 +251,7 @@ export default function FileTable({
   const [order, setOrder] = useState<'asc' | 'desc'>('desc');
 
   const [searchField, setSearchField] = useState<'name' | 'originalName' | 'type' | 'tags' | 'id'>('name');
-  const [searchQuery, setSearchQuery] = useReducer(
+  const [searchQuery, dispatchSearch] = useReducer(
     (
       _state: { name: string; originalName: string; type: string; tags: string; id: string },
       action: { field: keyof ReducerQuery['state']; query: string },
@@ -279,13 +278,7 @@ export default function FileTable({
     } catch {}
   };
 
-  const searching =
-    searchQuery.name.trim() !== '' ||
-    searchQuery.originalName.trim() !== '' ||
-    searchQuery.type.trim() !== '';
-
-  const { data, isLoading } = useApiPagination({
-    page,
+  const { data, isLoading, page, setPage } = useFilePagination({
     perpage,
     filter: 'all',
     sort,
@@ -299,6 +292,11 @@ export default function FileTable({
       },
     }),
   });
+
+  const setSearchQuery = (action: Parameters<typeof dispatchSearch>[0]) => {
+    if (page > 1 && (action.field !== searchField || action.query !== searchQuery[action.field])) setPage(1);
+    dispatchSearch(action);
+  };
 
   const [current, setCurrent, setFiles] = useFileNavStore(
     useShallow((state) => [state.current, state.setCurrent, state.setFiles]),
@@ -654,12 +652,15 @@ export default function FileTable({
             },
           ]}
           fetching={isLoading}
-          totalRecords={searching ? data?.page.length : (data?.total ?? 0)}
-          recordsPerPage={searching ? undefined : perpage}
-          onRecordsPerPageChange={searching ? undefined : setPerpage}
-          recordsPerPageOptions={searching ? undefined : PER_PAGE_OPTIONS}
-          page={searching ? undefined : page}
-          onPageChange={searching ? undefined : setPage}
+          totalRecords={data?.total ?? 0}
+          recordsPerPage={perpage}
+          onRecordsPerPageChange={(value) => {
+            setPerpage(value);
+            setPage(1);
+          }}
+          recordsPerPageOptions={PER_PAGE_OPTIONS}
+          page={page}
+          onPageChange={setPage}
           sortStatus={{
             columnAccessor: sort,
             direction: order,

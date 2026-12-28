@@ -2,6 +2,7 @@ import ms, { type StringValue } from 'ms';
 import { ApiError } from '../api/errors';
 import { checkOutput, COMPRESS_TYPES, CompressType } from '../compress';
 import { Config } from '../config/validate';
+import { MAX_INT32 } from '../primitive';
 import {
   discordComponentEmbedSchema,
   type DiscordComponentEmbed,
@@ -27,6 +28,10 @@ export type UploadHeaders = {
   'x-zipline-discord-component-embed'?: string;
 
   'x-zipline-folder'?: string;
+  'x-zipline-file-request'?: string;
+  'x-zipline-file-request-token'?: string;
+  'x-zipline-uploader-name'?: string;
+  'x-zipline-uploader-note'?: string;
 
   'x-zipline-filename'?: string;
   'x-zipline-domain'?: string;
@@ -65,6 +70,7 @@ export type UploadOptions = {
   };
 
   folder?: string;
+  fileRequest?: { id: string; token?: string; uploaderName?: string; uploaderNote?: string };
 
   // partials
   partial?: {
@@ -226,10 +232,10 @@ export function parseHeaders(headers: UploadHeaders, fileConfig: Config['files']
   const maxViews = headers['x-zipline-max-views'];
   if (maxViews) {
     const num = Number(maxViews);
-    if (!Number.isInteger(num) || num < 0 || num > 2_147_483_647)
+    if (!Number.isInteger(num) || num < 0 || num > MAX_INT32)
       throwHeaderError(
         'x-zipline-max-views',
-        'Invalid max views (must be an integer between 0 and 2147483647)',
+        `Invalid max views (must be an integer between 0 and ${MAX_INT32})`,
       );
 
     response.maxViews = num;
@@ -276,6 +282,37 @@ export function parseHeaders(headers: UploadHeaders, fileConfig: Config['files']
 
   const folder = headers['x-zipline-folder'];
   if (folder) response.folder = folder;
+
+  const fileRequest = headers['x-zipline-file-request'];
+  if (fileRequest) {
+    let uploaderName: string | undefined;
+    if (headers['x-zipline-uploader-name']) {
+      try {
+        const trimmed = decodeURIComponent(headers['x-zipline-uploader-name']).trim();
+        if (trimmed) uploaderName = trimmed.slice(0, 120);
+      } catch {
+        throwHeaderError('x-zipline-uploader-name', 'Invalid URL-encoded uploader name');
+      }
+    }
+
+    let uploaderNote: string | undefined;
+    if (headers['x-zipline-uploader-note']) {
+      try {
+        const trimmed = decodeURIComponent(headers['x-zipline-uploader-note']).trim();
+        if (trimmed) uploaderNote = trimmed.slice(0, 500);
+      } catch {
+        throwHeaderError('x-zipline-uploader-note', 'Invalid URL-encoded uploader note');
+      }
+    }
+
+    response.fileRequest = {
+      id: fileRequest,
+      token: headers['x-zipline-file-request-token'],
+      ...(uploaderName ? { uploaderName } : {}),
+      ...(uploaderNote ? { uploaderNote } : {}),
+    };
+    response.folder = undefined;
+  }
 
   response.overrides = {};
 
