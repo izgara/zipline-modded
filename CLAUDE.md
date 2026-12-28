@@ -7,8 +7,17 @@ layer is Drizzle (`src/lib/db/schema.ts` + `relations.ts` + `drizzle/`), not
 Prisma. Do not reintroduce `@/lib/db`'s old `prisma` client; use `db` (the
 Drizzle client) and the relational query builder (`db.query.*`).
 
-Upstream is tracked to **v4.8.3** (`49b81a29`), merged 2026-11-09 as `af24f59d`; it
-has no new migrations. Its settings page is tabbed, and the fork's
+Upstream is tracked to **v4.8.5 plus trunk up to `3b9b905c`**, merged 2026-12-28. That
+merge brought upstream's file requests: `/request` is a root route (reserved as a
+username), error 3020 is upstream's "File requests are disabled" so the fork's
+"only the tag's creator or an admin" error is **3021**, and the tag editor moved
+out of `FileViewer.tsx` into `FileTags.tsx` (`useFileTags`), where the fork's typed
+tag search now lives. Its two migrations (`file_request_links`,
+`file_requests_feature`) got fork-aware snapshots. Commit messages carry no
+`Claude-Session:` line: the owner had them removed from the history that day.
+
+Before it, upstream was tracked to **v4.8.3** (`49b81a29`), merged 2026-11-09; it
+had no new migrations. Its settings page is tabbed, and the fork's
 `SettingsProfile` lives in the Account tab. v4.8.2 itself was merged as `bfa289aa`
 (2026-10-26).
 That release brought i18n to the whole web UI (`src/lib/i18n/locales/<lang>/`,

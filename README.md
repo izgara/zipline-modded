@@ -245,7 +245,7 @@ nix develop --no-pure-eval
 Useful commands regarding the postgres server:
 
 | Command         | Description                                   |
-| --------------- | ---------------------------------------------- |
+| --------------- | --------------------------------------------- |
 | `pgup`          | Starts the postgres server in the background. |
 | `pg_ctl status` | See if the postgres server is running         |
 | `minioup`       | Start a Minio server for testing S3           |

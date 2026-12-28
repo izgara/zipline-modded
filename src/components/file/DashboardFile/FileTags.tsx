@@ -222,7 +222,9 @@ export default function FileTags({
                 </Combobox.Option>
               ))
             ) : (
-              <Combobox.Empty>{tagSearch ? t('details.tags.noMatch') : t('details.tags.empty')}</Combobox.Empty>
+              <Combobox.Empty>
+                {tagSearch ? t('details.tags.noMatch') : t('details.tags.empty')}
+              </Combobox.Empty>
             )}
           </Combobox.Options>
         </Combobox.Dropdown>
